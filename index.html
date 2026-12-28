@@ -24,6 +24,11 @@
         --accent-deep: #ff8a3d;
         --grid-line: rgba(255, 255, 255, 0.065);
         --grid-size: 76px;
+        /* cursor / finger spotlight over the grid (position set by script) */
+        --mx: -999px;
+        --my: -999px;
+        --glow-r: 320px;
+        --grid-offset-y: 0px;
         --pad: 28px;
         --ease: cubic-bezier(0.22, 1, 0.36, 1);
       }
@@ -61,6 +66,62 @@
           radial-gradient(760px 460px at 112% -12%, rgba(255, 106, 0, 0.12), transparent 62%);
       }
       main { position: relative; z-index: 1; }
+
+      /* ---------- cursor spotlight on the grid ----------
+         A brighter orange copy of the grid, revealed only in a soft
+         circle around the cursor, so the lines light up as the
+         pointer moves over them. It sits behind the content (text
+         stays crisp) and is aligned to the body grid: centred
+         horizontally like the body background, shifted vertically
+         by the scroll position (set by script) so the lit lines
+         sit exactly on top of the faint ones. The dark panels and
+         the menu carry their own copy aligned to their own grid,
+         since their opaque backgrounds cover this layer. */
+      body::after {
+        content: ""; position: fixed; inset: 0; z-index: 0; pointer-events: none;
+        opacity: 0; transition: opacity 0.45s ease;
+        background-image:
+          radial-gradient(circle calc(var(--glow-r) + 10px) at var(--mx) var(--my), rgba(255, 106, 0, 0.15), transparent 65%),
+          linear-gradient(rgba(255, 138, 61, 0.75) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(255, 138, 61, 0.75) 1px, transparent 1px);
+        background-size: auto, var(--grid-size) var(--grid-size), var(--grid-size) var(--grid-size);
+        background-position: 0 0, center var(--grid-offset-y), center var(--grid-offset-y);
+        -webkit-mask-image: radial-gradient(circle var(--glow-r) at var(--mx) var(--my), #000 0%, rgba(0, 0, 0, 0.65) 50%, transparent 75%);
+        mask-image: radial-gradient(circle var(--glow-r) at var(--mx) var(--my), #000 0%, rgba(0, 0, 0, 0.65) 50%, transparent 75%);
+      }
+      html.grid-hover body::after { opacity: 1; }
+      #services, #for-brands, #for-creators, .final-panel { position: relative; }
+      #services::after, #for-brands::after, #for-creators::after,
+      .dark-panel::after, .final-panel::after, .mobile-menu::after {
+        content: ""; position: absolute; inset: 0; border-radius: inherit;
+        pointer-events: none; opacity: 0; transition: opacity 0.45s ease;
+        background-image:
+          radial-gradient(circle calc(var(--glow-r) + 10px) at var(--lx, -999px) var(--ly, -999px), rgba(255, 106, 0, 0.15), transparent 65%),
+          linear-gradient(rgba(255, 138, 61, 0.75) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(255, 138, 61, 0.75) 1px, transparent 1px);
+        background-size: auto, var(--grid-size) var(--grid-size), var(--grid-size) var(--grid-size);
+        -webkit-mask-image: radial-gradient(circle var(--glow-r) at var(--lx, -999px) var(--ly, -999px), #000 0%, rgba(0, 0, 0, 0.65) 50%, transparent 75%);
+        mask-image: radial-gradient(circle var(--glow-r) at var(--lx, -999px) var(--ly, -999px), #000 0%, rgba(0, 0, 0, 0.65) 50%, transparent 75%);
+      }
+      /* the menu grid is centred like the body grid, the panels' is not */
+      .mobile-menu::after { background-position: 0 0, center 0, center 0; }
+      html.grid-hover #services::after, html.grid-hover #for-brands::after,
+      html.grid-hover #for-creators::after, html.grid-hover .dark-panel::after,
+      html.grid-hover .final-panel::after, html.grid-hover .mobile-menu::after { opacity: 1; }
+      /* panel and menu content rides above its spotlight layer */
+      #services > *, #for-brands > *, #for-creators > *, .final-panel > *,
+      .dark-panel > *:not(.rotating-badge), .mobile-menu > * {
+        position: relative; z-index: 1;
+      }
+      .rotating-badge { z-index: 1; }
+      /* touch: a slightly wider circle, since the finger covers the centre */
+      @media (hover: none) and (pointer: coarse) {
+        :root { --glow-r: 360px; }
+      }
+      @media print {
+        body::after, #services::after, #for-brands::after, #for-creators::after,
+        .dark-panel::after, .final-panel::after, .mobile-menu::after { display: none; }
+      }
 
       /* ---------- reveal on scroll ---------- */
       .js .reveal { opacity: 0.08; transform: translateY(34px); }
@@ -1139,6 +1200,8 @@
         .js .work-card.reveal.in:hover, .js .creator-card.reveal.in:hover,
         .pill:hover { transform: none; }
         .sparkle, .rotating-badge svg { animation: none; }
+        body::after, #services::after, #for-brands::after, #for-creators::after,
+        .dark-panel::after, .final-panel::after, .mobile-menu::after { display: none; }
         .service-row:hover h3 { transform: none; }
         .menu-btn span, .mobile-menu.open { transition: none; animation: none; }
         .mobile-menu > a { transform: none; opacity: 1; transition: none; }
@@ -2117,6 +2180,141 @@
             }, { threshold: 0.55 });
             metricEls.forEach(function (el) { metricIO.observe(el); });
           }
+        }
+
+        /* ---------- cursor / finger spotlight on the grid ----------
+           The lit circle trails the pointer with a soft lerp, like
+           the rest of the motion layer. Each paint writes the
+           pointer position for the page grid, the scroll offset
+           that keeps its lines aligned with the body grid, and
+           the local position inside each dark panel / the menu
+           so their own grid lights up under the same circle.
+           Mouse and pen hover drives it on desktop; on a phone the
+           finger drives it while touching (tap or drag, scrolling
+           included) and it fades out shortly after the lift.
+           Touch listeners are passive, so scrolling is never held up. */
+        var finePointer = window.matchMedia("(hover: hover) and (pointer: fine)");
+        if (!reduced) {
+          var rootEl = document.documentElement;
+          var glowPanels = Array.prototype.slice.call(document.querySelectorAll(
+            "#services, #for-brands, #for-creators, .dark-panel, .final-panel, .mobile-menu"
+          ));
+          var gridSize = 76;
+          var targetX = -999, targetY = -999, curX = -999, curY = -999;
+          var glowActive = false, glowRaf = null;
+          /* the finger is direct manipulation, so it trails tighter
+             than the cursor's soft lag */
+          var lerpFactor = 0.16;
+          var touchId = null, touchEndTimer = null;
+
+          function readGridSize() {
+            gridSize = parseFloat(getComputedStyle(rootEl).getPropertyValue("--grid-size")) || 76;
+          }
+          function paintGlow() {
+            rootEl.style.setProperty("--mx", curX.toFixed(1) + "px");
+            rootEl.style.setProperty("--my", curY.toFixed(1) + "px");
+            rootEl.style.setProperty("--grid-offset-y", (-(window.scrollY % gridSize)).toFixed(1) + "px");
+            for (var i = 0; i < glowPanels.length; i++) {
+              var r = glowPanels[i].getBoundingClientRect();
+              if (!r.width && !r.height) continue;
+              glowPanels[i].style.setProperty("--lx", (curX - r.left).toFixed(1) + "px");
+              glowPanels[i].style.setProperty("--ly", (curY - r.top).toFixed(1) + "px");
+            }
+          }
+          function glowLoop() {
+            curX += (targetX - curX) * lerpFactor;
+            curY += (targetY - curY) * lerpFactor;
+            if (Math.abs(targetX - curX) < 0.1 && Math.abs(targetY - curY) < 0.1) {
+              curX = targetX; curY = targetY;
+              paintGlow();
+              glowRaf = null;
+              return;
+            }
+            paintGlow();
+            glowRaf = requestAnimationFrame(glowLoop);
+          }
+          function endGlow() {
+            glowActive = false;
+            touchId = null;
+            if (touchEndTimer !== null) { clearTimeout(touchEndTimer); touchEndTimer = null; }
+            rootEl.classList.remove("grid-hover");
+            if (glowRaf !== null) { cancelAnimationFrame(glowRaf); glowRaf = null; }
+          }
+          function moveGlow(x, y) {
+            targetX = x; targetY = y;
+            if (!glowActive) {
+              /* first touch / move: appear at the pointer, no flight across the page */
+              glowActive = true;
+              curX = targetX; curY = targetY;
+              rootEl.classList.add("grid-hover");
+              paintGlow();
+              return;
+            }
+            if (glowRaf === null) glowRaf = requestAnimationFrame(glowLoop);
+          }
+          readGridSize();
+          window.addEventListener("pointermove", function (e) {
+            if (e.pointerType === "pen") {
+              lerpFactor = 0.16;
+              moveGlow(e.clientX, e.clientY);
+            } else if ((!e.pointerType || e.pointerType === "mouse") && finePointer.matches) {
+              /* fine-pointer check keeps the synthetic mouse events a
+                 phone fires after a tap from switching the glow on */
+              lerpFactor = 0.16;
+              moveGlow(e.clientX, e.clientY);
+            }
+          }, { passive: true });
+          /* finger on the glass: light the grid under it for as long
+             as it stays down, drags and scrolls included */
+          function trackedTouch(list) {
+            for (var i = 0; i < list.length; i++) {
+              if (list[i].identifier === touchId) return list[i];
+            }
+            return null;
+          }
+          window.addEventListener("touchstart", function (e) {
+            if (touchEndTimer !== null) { clearTimeout(touchEndTimer); touchEndTimer = null; }
+            if (touchId !== null) return; /* already following a finger */
+            var t = e.changedTouches[0];
+            if (!t) return;
+            touchId = t.identifier;
+            lerpFactor = 0.45;
+            moveGlow(t.clientX, t.clientY);
+          }, { passive: true });
+          window.addEventListener("touchmove", function (e) {
+            if (touchId === null) return;
+            var t = trackedTouch(e.changedTouches);
+            if (!t) return;
+            lerpFactor = 0.45;
+            moveGlow(t.clientX, t.clientY);
+          }, { passive: true });
+          function touchDone(e) {
+            if (touchId === null || !trackedTouch(e.changedTouches)) return;
+            if (e.touches.length) {
+              /* another finger is still down: hand the glow to it */
+              touchId = e.touches[0].identifier;
+              moveGlow(e.touches[0].clientX, e.touches[0].clientY);
+              return;
+            }
+            touchId = null;
+            /* linger a beat after the lift so the tap registers,
+               then the opacity transition fades it away */
+            if (touchEndTimer !== null) clearTimeout(touchEndTimer);
+            touchEndTimer = setTimeout(endGlow, 650);
+          }
+          window.addEventListener("touchend", touchDone, { passive: true });
+          window.addEventListener("touchcancel", touchDone, { passive: true });
+          /* page moves under a still cursor: keep the circle on the
+             pointer and the lit lines on the grid */
+          window.addEventListener("scroll", function () {
+            if (glowActive) paintGlow();
+          }, { passive: true });
+          window.addEventListener("resize", function () {
+            readGridSize();
+            if (glowActive) paintGlow();
+          });
+          document.documentElement.addEventListener("mouseleave", endGlow);
+          window.addEventListener("blur", endGlow);
         }
       })();
     </script>
